@@ -72,6 +72,11 @@ The preference is stored in `chrome.storage.sync` under `syncBy`.
 - For `"container"` mode, `el` is the detected scrollable `<div>`
 - `SCROLL_UPDATE` always carries both `percent` and `top`; the **receiving** tab applies whichever matches its preference. Content scripts read `syncBy` on injection and follow `chrome.storage.onChanged`, so switching takes effect mid-sync with no background involvement.
 - Change-dedupe on send uses `MIN_DELTA` (percent) or `MIN_PX_DELTA` (pixel). After applying `DO_SCROLL`, the tab records where it landed as its last-sent position so a later user scroll back to that spot is not deduped away.
+- **Reverse direction** ("Reverse direction" switch in the popup, `chrome.storage.sync` key `reverseSync`, off by default): the receiving tab mirrors the position, so scrolling down in one tab scrolls the other up.
+  - `"percent"`: `targetY = (1 - percent) * max`
+  - `"pixel"`: `targetY = max - top`, clamped, so the distance from the bottom matches the other tab's distance from the top.
+  - Canvas and wheel fallback: `DO_WHEEL` negates `deltaY`, except when `ctrlKey` is set (pinch-zoom keeps its direction).
+  - Like `syncBy`, content scripts read it on injection and follow `chrome.storage.onChanged`, so toggling takes effect mid-sync.
 
 ### B. Wheel Delta Relay (Canvas Mode)
 
@@ -111,7 +116,7 @@ Two-tier strategy — pre-emptive and runtime:
 
 ### F. Permissions
 
-Requires `"tabs"`, `"scripting"`, `"activeTab"`, and `"storage"` (scroll alignment preference; no install warning). Host permissions: `"<all_urls>"` to allow injection on any standard webpage.
+Requires `"tabs"`, `"scripting"`, `"activeTab"`, and `"storage"` (scroll alignment and reverse direction preferences; no install warning). Host permissions: `"<all_urls>"` to allow injection on any standard webpage.
 
 ## 5. Message Protocol
 
@@ -260,7 +265,7 @@ This is a **zero-build** Chrome Extension. No bundler, transpiler, or package ma
 - MAIN world cleanup: expose `window.__splitViewSyncMainCleanup`
 - Tab detection: 3-tier strategy — `splitViewId` → `highlighted` tabs → index ± 1 adjacency
 - Popup state restoration: query background via `GET_STATE` on popup open
-- **Never** use `chrome.storage` for transient sync state — keep it in service worker memory. User preferences (`syncBy`) belong in `chrome.storage.sync`
+- **Never** use `chrome.storage` for transient sync state — keep it in service worker memory. User preferences (`syncBy`, `reverseSync`) belong in `chrome.storage.sync`
 - MAIN world injection: `chrome.scripting.executeScript` with `world: "MAIN"` and `injectImmediately: true`
 - Canvas URL patterns in `popup.js`: `figma.com`, `miro.com`, `excalidraw.com`
 - Canvas detection: never call `getContext()` — it fails on existing WebGL contexts

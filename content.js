@@ -14,6 +14,11 @@
  *  Outgoing updates carry both values; the receiving tab applies the one
  *  matching its current preference.
  *
+ * Reverse direction (user preference, chrome.storage.sync "reverseSync",
+ * off by default): the receiving tab mirrors the position, so scrolling
+ * down in one tab scrolls the other up. Relayed wheel deltaY is negated
+ * too, except pinch-zoom (ctrlKey), which keeps its direction.
+ *
  * Performance architecture:
  *  • Persistent port (chrome.runtime.connect) instead of one-shot
  *    sendMessage — eliminates per-message connection overhead.
@@ -48,6 +53,7 @@
   const WHEEL_MIN_DELTA = 0.5;      // Ignore sub-pixel wheel noise
   const BRIDGE_SOURCE = "SyncScroller";  // postMessage namespace
   const SYNC_BY_KEY = "syncBy";     // chrome.storage.sync preference key
+  const REVERSE_KEY = "reverseSync"; // chrome.storage.sync preference key
 
   // ── State ────────────────────────────────────────────────────────────
   let lastProgrammaticScrollTime = 0;
@@ -57,6 +63,7 @@
   let applyRafId = null;
   let latestIncomingScroll = null; // { percent, top } from the other tab
   let syncBy = "percent";          // "percent" | "pixel"
+  let reverse = false;             // mirror the other tab's direction
 
   let scrollMode = null;           // "window" | "container" | "canvas"
   let scrollContainer = null;      // Cached scrollable <div> element
@@ -100,23 +107,45 @@
     return window.scrollY || document.documentElement.scrollTop;
   }
 
-  // ── Alignment preference ────────────────────────────────────────────
+  // ── Preferences (alignment, direction) ──────────────────────────────
 
   function normalizeSyncBy(value) {
     return value === "pixel" ? "pixel" : "percent";
   }
 
-  async function loadSyncBy() {
+  async function loadPreferences() {
     if (!isContextAlive()) return;
     try {
-      const stored = await chrome.storage.sync.get(SYNC_BY_KEY);
+      const stored = await chrome.storage.sync.get([SYNC_BY_KEY, REVERSE_KEY]);
       syncBy = normalizeSyncBy(stored[SYNC_BY_KEY]);
+      reverse = stored[REVERSE_KEY] === true;
     } catch (_) {}
   }
 
   function onStorageChanged(changes, areaName) {
-    if (areaName !== "sync" || !changes[SYNC_BY_KEY]) return;
-    syncBy = normalizeSyncBy(changes[SYNC_BY_KEY].newValue);
+    if (areaName !== "sync") return;
+    if (changes[SYNC_BY_KEY]) {
+      syncBy = normalizeSyncBy(changes[SYNC_BY_KEY].newValue);
+    }
+    if (changes[REVERSE_KEY]) {
+      reverse = changes[REVERSE_KEY].newValue === true;
+    }
+  }
+
+  /**
+   * Where this tab should land for an incoming { percent, top }, before
+   * clamping. Reverse mirrors it: the same distance from the bottom.
+   */
+  function getDesiredY({ percent, top }, max) {
+    if (syncBy === "pixel" && top != null) {
+      return reverse ? max - top : top;
+    }
+    return (reverse ? 1 - percent : percent) * max;
+  }
+
+  /** Incoming wheel deltaY, negated in reverse unless it is a pinch-zoom. */
+  function getWheelDeltaY(w) {
+    return reverse && !w.ctrlKey ? -w.deltaY : w.deltaY;
   }
 
   // ── Scroll container detection ──────────────────────────────────────
@@ -415,10 +444,7 @@
           const max = getMaxScroll(el);
           if (max <= 0) { latestIncomingScroll = null; return; }
 
-          const { percent, top } = latestIncomingScroll;
-          const desiredY = syncBy === "pixel" && top != null
-            ? top
-            : percent * max;
+          const desiredY = getDesiredY(latestIncomingScroll, max);
           const targetY = Math.max(0, Math.min(max, desiredY));
 
           // Stamp BEFORE scrolling so the scroll listener ignores this
@@ -451,6 +477,7 @@
           if (!latestIncomingWheel) return;
 
           const w = latestIncomingWheel;
+          const deltaY = getWheelDeltaY(w);
           lastProgrammaticScrollTime = Date.now();
 
           if (scrollMode === "canvas" && mainWorldReady) {
@@ -459,7 +486,7 @@
               source: BRIDGE_SOURCE,
               type: "DISPATCH_WHEEL",
               deltaX: w.deltaX,
-              deltaY: w.deltaY,
+              deltaY,
               deltaMode: w.deltaMode,
               ctrlKey: w.ctrlKey,
               shiftKey: w.shiftKey,
@@ -470,7 +497,7 @@
               || document.scrollingElement
               || document.documentElement;
             el.scrollBy({
-              top: w.deltaY,
+              top: deltaY,
               left: w.deltaX,
               behavior: "instant",
             });
@@ -517,8 +544,8 @@
   // Expose for re-injection cycle (stop → start without page reload)
   window.__splitViewSyncCleanup = teardown;
 
-  // ── Init: load alignment preference, detect scroll mode ─────────────
+  // ── Init: load preferences, detect scroll mode ──────────────────────
   chrome.storage.onChanged.addListener(onStorageChanged);
-  loadSyncBy();
+  loadPreferences();
   detectScrollMode();
 })();

@@ -11,6 +11,10 @@
  * chrome.storage.sync and read live by the content scripts, so it can be
  * changed while syncing.
  *
+ * "Reverse direction" (off by default) mirrors the sync, so scrolling down
+ * in one tab scrolls the other up. Stored in chrome.storage.sync and read
+ * live by the content scripts, like scroll alignment.
+ *
  * "Open in new window" moves the two selected tabs into a pair of
  * side-by-side windows positioned at the screen halves, then syncs —
  * for users who don't know about Chrome's native Split View.
@@ -43,6 +47,7 @@ const DOM = {
   },
   syncByRadios:  document.querySelectorAll('input[name="sync-by"]'),
   syncByHint:    document.getElementById("sync-by-hint"),
+  reverseSync:   document.getElementById("reverse-sync"),
   openNewWindow: document.getElementById("open-new-window"),
   btnSync:       document.getElementById("btn-sync"),
   status:        document.getElementById("status"),
@@ -72,6 +77,7 @@ const CANVAS_URL_PATTERNS = [
 ];
 
 const SYNC_BY_KEY = "syncBy";
+const REVERSE_KEY = "reverseSync";
 
 const SYNC_BY_HINTS = {
   percent: "Pages of different lengths reach the end together.",
@@ -468,7 +474,7 @@ function onDropdownKeydown(e, side) {
   }
 }
 
-// ── Scroll alignment preference ────────────────────────────────────────
+// ── Preferences: scroll alignment, reverse direction ───────────────────
 
 function renderSyncBy(value) {
   const syncBy = value === "pixel" ? "pixel" : "percent";
@@ -478,12 +484,14 @@ function renderSyncBy(value) {
   DOM.syncByHint.textContent = SYNC_BY_HINTS[syncBy];
 }
 
-async function loadSyncBy() {
+async function loadPreferences() {
   try {
-    const stored = await chrome.storage.sync.get(SYNC_BY_KEY);
+    const stored = await chrome.storage.sync.get([SYNC_BY_KEY, REVERSE_KEY]);
     renderSyncBy(stored[SYNC_BY_KEY]);
+    DOM.reverseSync.checked = stored[REVERSE_KEY] === true;
   } catch (_) {
     renderSyncBy("percent");
+    DOM.reverseSync.checked = false;
   }
 }
 
@@ -493,6 +501,14 @@ async function onSyncByChange(e) {
     await chrome.storage.sync.set({ [SYNC_BY_KEY]: e.target.value });
   } catch (err) {
     console.warn("[Syncroll] Saving scroll alignment failed:", err);
+  }
+}
+
+async function onReverseChange(e) {
+  try {
+    await chrome.storage.sync.set({ [REVERSE_KEY]: e.target.checked });
+  } catch (err) {
+    console.warn("[Syncroll] Saving reverse direction failed:", err);
   }
 }
 
@@ -525,7 +541,7 @@ async function openInSideBySideWindows(leftTabId, rightTabId) {
 // ── Init: restore state or detect panes ────────────────────────────────
 
 (async function init() {
-  loadSyncBy();
+  loadPreferences();
 
   // If background is already syncing, restore that UI directly.
   try {
@@ -695,6 +711,7 @@ DOM.btnSync.addEventListener("click", async () => {
 for (const radio of DOM.syncByRadios) {
   radio.addEventListener("change", onSyncByChange);
 }
+DOM.reverseSync.addEventListener("change", onReverseChange);
 
 // ── Dropdown event wiring ──────────────────────────────────────────────
 
