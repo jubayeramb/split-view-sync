@@ -34,7 +34,7 @@ Any combination works: a normal website on the left and Figma on the right, Chat
 2. Click the extension icon in the toolbar
 3. The popup shows both detected panes
 4. Optionally pick a **Scroll alignment**: **Relative (%)** or **Exact (px)**. You can change it while syncing, and it is remembered.
-5. Click **Sync Split Panes**
+5. Click **Sync Tabs**
 6. Scroll either side — the other follows
 
 To stop syncing, click the extension icon again and click **Stop Syncing**.

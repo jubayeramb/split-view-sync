@@ -55,6 +55,13 @@ let pairedTabs = { left: null, right: null };
 let allTabs = [];
 let selection = { left: null, right: null };
 const dropdownOpen = { left: false, right: false };
+let detected = {
+  left: null,
+  right: null,
+  activeTab: null,
+  source: "none",
+  otherSplits: 0,
+};
 
 // ── Constants ──────────────────────────────────────────────────────────
 
@@ -98,6 +105,60 @@ function otherSide(side) {
   return side === "left" ? "right" : "left";
 }
 
+function isSyncable(tab) {
+  return tab != null && allTabs.some((t) => t.id === tab.id);
+}
+
+/**
+ * Pick the "ready" status line for the current scenario, so the popup
+ * says what it found and what to do next instead of a generic prompt.
+ * Two-sentence messages carry a "\n" so they break between sentences.
+ */
+function readyStatusText() {
+  if (allTabs.length === 0) return "Open two web pages to sync them.";
+  if (allTabs.length === 1) return "Open a second tab to sync with.";
+
+  const { left, right } = selection;
+  const hasPair = left != null && right != null && left !== right;
+  const { activeTab, source, otherSplits } = detected;
+
+  if (!hasPair) {
+    const hasOne = left != null || right != null;
+    if (activeTab && !isSyncable(activeTab)) {
+      return hasOne
+        ? "This tab can't be synced. Pick a second tab above."
+        : "This tab can't be synced. Pick two tabs above.";
+    }
+    if (source === "split") {
+      return "The other pane can't be synced. Pick a tab above.";
+    }
+    return hasOne ? "Pick a second tab above." : "Pick two tabs above to sync.";
+  }
+
+  const detectedIds = [detected.left?.id, detected.right?.id];
+  const isDetectedPair = detectedIds.includes(left)
+    && detectedIds.includes(right);
+  if (!isDetectedPair) return "Ready. Click Sync to link these tabs.";
+
+  switch (source) {
+    case "split":
+      return otherSplits > 0
+        ? "Using the Split View you're in.\nTo sync another, open Syncroll from it."
+        : "Split View found. Click Sync to link both panes.";
+    case "highlighted":
+      return "Using your two selected tabs. Click Sync to link them.";
+    case "adjacent":
+      return "Picked the tab next to this one.\nChange either pane above.";
+    default:
+      return "Ready. Click Sync to link these tabs.";
+  }
+}
+
+function showReadyStatus() {
+  if (isSynced) return;
+  setStatus(readyStatusText(), "info");
+}
+
 /**
  * Detect the two Split View panes and return them in geometric order.
  *
@@ -106,7 +167,9 @@ function otherSide(side) {
  *  2. `highlighted: true` — Split View highlights both visible tabs.
  *  3. Index ± 1 adjacency in the active window.
  *
- * Sorted by `tab.index` so the visually-left pane comes first.
+ * Sorted by `tab.index` so the visually-left pane comes first. Also
+ * reports which tier matched (`source`) and how many other split views
+ * are open (`otherSplits`) so the popup can explain what it picked.
  */
 async function detectPanes() {
   const [activeTab] = await chrome.tabs.query({
@@ -114,17 +177,32 @@ async function detectPanes() {
     currentWindow: true,
   });
 
-  if (!activeTab) return { left: null, right: null };
+  const result = {
+    left: null,
+    right: null,
+    activeTab: activeTab || null,
+    source: "none",
+    otherSplits: 0,
+  };
+  if (!activeTab) return result;
 
   let peer = null;
+  const inSplit = isInSplitView(activeTab);
 
-  if (activeTab.splitViewId != null && activeTab.splitViewId !== -1) {
+  if (inSplit) {
     const splitTabs = await chrome.tabs.query({
       windowId: activeTab.windowId,
       splitViewId: activeTab.splitViewId,
     });
     peer = splitTabs.find((t) => t.id !== activeTab.id) || null;
+    if (peer) result.source = "split";
   }
+
+  const allOpen = await chrome.tabs.query({});
+  const splitIds = new Set(
+    allOpen.filter(isInSplitView).map((t) => t.splitViewId),
+  );
+  result.otherSplits = splitIds.size - (inSplit ? 1 : 0);
 
   if (!peer) {
     const highlighted = await chrome.tabs.query({
@@ -133,6 +211,7 @@ async function detectPanes() {
     });
     if (highlighted.length === 2) {
       peer = highlighted.find((t) => t.id !== activeTab.id) || null;
+      if (peer) result.source = "highlighted";
     }
   }
 
@@ -142,12 +221,22 @@ async function detectPanes() {
     peer = winTabs.find((t) => t.index === activeTab.index + 1)
         || winTabs.find((t) => t.index === activeTab.index - 1)
         || null;
+    if (peer) result.source = "adjacent";
   }
 
-  if (!peer) return { left: activeTab, right: null };
+  if (!peer) {
+    result.left = activeTab;
+    return result;
+  }
 
   const [left, right] = [activeTab, peer].sort((a, b) => a.index - b.index);
-  return { left, right };
+  result.left = left;
+  result.right = right;
+  return result;
+}
+
+function isInSplitView(tab) {
+  return tab.splitViewId != null && tab.splitViewId !== -1;
 }
 
 /**
@@ -236,10 +325,8 @@ function renderDropdown(side) {
 
   if (allTabs.length === 0) {
     const li = document.createElement("li");
-    li.className = "dropdown-option";
+    li.className = "dropdown-option empty";
     li.textContent = "No syncable tabs open.";
-    li.style.color = "#6a6a88";
-    li.style.cursor = "default";
     list.appendChild(li);
     return;
   }
@@ -284,6 +371,7 @@ function setSelection(side, tabId) {
   pairedTabs[side] = tabId;
   updateTriggerLabel(side);
   updateSyncButtonEnabled();
+  showReadyStatus();
 }
 
 function updateSyncButtonEnabled() {
@@ -465,7 +553,7 @@ async function openInSideBySideWindows(leftTabId, rightTabId) {
       DOM.btnSync.classList.add("active");
       DOM.btnSync.disabled = false;
       setControlsDisabled(true);
-      setStatus("Synced — scroll either pane!", "success");
+      setStatus("Synced. Scroll either pane.", "success");
       return;
     }
   } catch (_) {
@@ -477,6 +565,7 @@ async function openInSideBySideWindows(leftTabId, rightTabId) {
     fetchSyncableTabs(),
     detectPanes(),
   ]);
+  detected = panes;
 
   DOM.triggers.left.disabled  = false;
   DOM.triggers.right.disabled = false;
@@ -491,10 +580,21 @@ async function openInSideBySideWindows(leftTabId, rightTabId) {
     pairedTabs.right = panes.right.id;
   }
 
-  // If no left selection yet, fall back to the active tab (when syncable).
+  // A lone pre-filled tab belongs on the left, leaving the right empty.
+  if (selection.left == null && selection.right != null) {
+    selection.left  = selection.right;
+    pairedTabs.left = selection.right;
+    selection.right  = null;
+    pairedTabs.right = null;
+  }
+
+  // If no left selection yet, fall back to the active tab (when syncable),
+  // unless it is already the right selection.
   if (selection.left == null) {
     const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (active && allTabs.some((t) => t.id === active.id)) {
+    if (active
+        && active.id !== selection.right
+        && allTabs.some((t) => t.id === active.id)) {
       selection.left  = active.id;
       pairedTabs.left = active.id;
     }
@@ -509,12 +609,7 @@ async function openInSideBySideWindows(leftTabId, rightTabId) {
   }
 
   updateSyncButtonEnabled();
-  setStatus(
-    selection.left != null && selection.right != null
-      ? "Ready — click to sync."
-      : "Choose two tabs to sync.",
-    "info",
-  );
+  showReadyStatus();
 })();
 
 // ── Sync / Unsync toggle ───────────────────────────────────────────────
@@ -524,11 +619,11 @@ DOM.btnSync.addEventListener("click", async () => {
   if (isSynced) {
     await chrome.runtime.sendMessage({ type: "STOP_SYNC" });
     isSynced = false;
-    DOM.btnSync.textContent = "Sync Split Panes";
+    DOM.btnSync.textContent = "Sync Tabs";
     DOM.btnSync.classList.remove("active");
     setControlsDisabled(false);
     updateSyncButtonEnabled();
-    setStatus("Sync stopped.", "info");
+    setStatus("Sync stopped. Click Sync to start again.", "info");
     return;
   }
 
@@ -552,7 +647,7 @@ DOM.btnSync.addEventListener("click", async () => {
 
   if (!leftOk || !rightOk) {
     setStatus(
-      "Injection failed — can't sync chrome:// or Web Store pages.",
+      "Can't sync chrome:// or Web Store pages. Pick other tabs.",
       "error",
     );
     DOM.btnSync.disabled = false;
@@ -587,12 +682,12 @@ DOM.btnSync.addEventListener("click", async () => {
       await openInSideBySideWindows(leftId, rightId);
     } catch (err) {
       console.warn("[Syncroll] openInSideBySideWindows failed:", err);
-      setStatus("Sync active — couldn't open new windows.", "info");
+      setStatus("Synced, but couldn't open new windows.", "info");
       return;
     }
   }
 
-  setStatus("Synced — scroll either pane!", "success");
+  setStatus("Synced. Scroll either pane.", "success");
 });
 
 // ── Scroll alignment wiring ────────────────────────────────────────────
@@ -634,6 +729,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   if (dropdownOpen.left)  renderDropdown("left");
   if (dropdownOpen.right) renderDropdown("right");
   if (changed) updateSyncButtonEnabled();
+  showReadyStatus();
 });
 
 chrome.tabs.onUpdated.addListener(async (_tabId, changeInfo) => {
@@ -644,4 +740,5 @@ chrome.tabs.onUpdated.addListener(async (_tabId, changeInfo) => {
   updateTriggerLabel("right");
   if (dropdownOpen.left)  renderDropdown("left");
   if (dropdownOpen.right) renderDropdown("right");
+  showReadyStatus();
 });
