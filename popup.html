@@ -21,7 +21,7 @@
 
       --text: #ecebff;
       --text-soft: #b9b7dd;
-      --text-muted: #9a98c2;
+      --text-muted: #aeacd6;
 
       --accent: #7C5CFF;
       --accent-strong: #6A3FF0;
@@ -50,12 +50,12 @@
 
         --text: #1b1b33;
         --text-soft: #4b4a68;
-        --text-muted: #6b6890;
+        --text-muted: #5c5980;
 
         --accent-soft: #7C5CFF1a;
 
         --danger: #d92b4e;
-        --success: #12925a;
+        --success: #0f7d4d;
 
         --shadow-sm: 0 1px 2px rgba(27, 27, 51, 0.08);
         --shadow-md: 0 10px 28px rgba(27, 27, 51, 0.14);
@@ -139,8 +139,9 @@
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      color: var(--text-soft);
+      color: var(--text);
       font-size: 12px;
+      font-weight: 500;
       font-family: inherit;
       cursor: pointer;
       text-align: left;
@@ -167,7 +168,6 @@
     }
 
     .dropdown-trigger:disabled {
-      opacity: 0.85;
       cursor: not-allowed;
     }
 
@@ -240,6 +240,13 @@
       color: var(--text);
     }
 
+    .dropdown-option.empty,
+    .dropdown-option.empty:hover {
+      background: none;
+      color: var(--text-muted);
+      cursor: default;
+    }
+
     .dropdown-option .opt-text {
       flex: 1;
       min-width: 0;
@@ -256,14 +263,14 @@
 
     .dropdown-option .opt-url {
       color: var(--text-muted);
-      font-size: 10px;
+      font-size: 11px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
     .dd-hint {
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-muted);
       margin-top: 5px;
       min-height: 12px;
@@ -407,33 +414,35 @@
 
     /* ── Status ─────────────────────────────────────────────────────── */
 
+    /* Block layout with an inline dot so two-line messages stay centered
+       and the dot sits on the first line. Messages break on "\n". */
     #status {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
       margin-top: 11px;
+      padding: 0 6px;
       text-align: center;
-      font-size: 11px;
-      min-height: 16px;
-      color: var(--text-muted);
+      white-space: pre-line;
+      font-size: 12px;
+      line-height: 1.45;
+      min-height: 17px;
+      color: var(--text-soft);
     }
 
     #status::before {
       content: "";
+      display: inline-block;
       width: 6px;
       height: 6px;
+      margin-right: 7px;
+      vertical-align: 1px;
       border-radius: 50%;
       background: currentColor;
-      opacity: 0.85;
-      flex-shrink: 0;
     }
 
     #status:empty::before { display: none; }
 
     #status.success { color: var(--success); }
     #status.error   { color: var(--danger); }
-    #status.info    { color: var(--text-muted); }
+    #status.info    { color: var(--text-soft); }
 
     /* ── Footer ─────────────────────────────────────────────────────── */
 
@@ -442,7 +451,7 @@
       padding-top: 12px;
       border-top: 1px solid var(--border);
       text-align: center;
-      font-size: 10px;
+      font-size: 11px;
       color: var(--text-muted);
       letter-spacing: 0.2px;
     }
