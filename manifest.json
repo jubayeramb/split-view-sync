@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Syncroll: Split View Sync Scroller",
   "short_name": "Syncroll",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Sync scroll across Chrome Split View, side-by-side windows, and canvas apps like Figma. Works on any two tabs in any window.",
   "homepage_url": "https://syncroll.jubayeramb.com/",
   "author": "Jubayer Al Mamun",
